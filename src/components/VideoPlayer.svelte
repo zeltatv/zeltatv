@@ -95,8 +95,13 @@
 			if (Hls.isSupported()) {
 				hls = new Hls({
 					enableWorker: true,
-					// don't decode levels larger than the player size (RAM/CPU)
-					capLevelToPlayerSize: true,
+					// always honour the selected quality (highest resolution/bitrate
+					// preferred) instead of capping levels to the player size
+					capLevelToPlayerSize: false,
+					// subtitles are never shown
+					enableWebVTT: false,
+					enableIMSC1: false,
+					enableCEA708Captions: false,
 					// memory: clear played segments after 30s (default Infinity = leak)
 					backBufferLength: 30,
 					// memory: cap forward buffer at 60s (default 600 = 10 min)
@@ -109,6 +114,8 @@
 				});
 				hls.loadSource(channel.url);
 				hls.attachMedia(video);
+				hls.subtitleDisplay = false;
+				hls.subtitleTrack = -1;
 
 				hls.on(Hls.Events.MANIFEST_PARSED, (_e, data) => {
 					hlsLevels = data.levels
@@ -118,7 +125,12 @@
 							index: i
 						}))
 						.sort((a, b) => a.height - b.height || a.bitrate - b.bitrate);
-					if (prefs.highestQuality) setQuality(bestLevelForPlayer());
+					disableSubtitles(video);
+					if (hls) {
+						hls.subtitleDisplay = false;
+						hls.subtitleTrack = -1;
+					}
+					if (prefs.highestQuality) setQuality(highestLevelIndex());
 					video.play().catch(() => {});
 				});
 
@@ -194,6 +206,25 @@
 			videoEl.volume = volume;
 			videoEl.muted = muted;
 		}
+	});
+
+	// subtitles are always off: disable every text track the stream may expose
+	$effect(() => {
+		const el = videoEl;
+		if (!el) return;
+		const tracks = el.textTracks;
+		const disable = () => disableSubtitles(el);
+		disable();
+		tracks.addEventListener('addtrack', disable);
+		tracks.addEventListener('change', disable);
+		el.addEventListener('loadedmetadata', disable);
+		el.addEventListener('loadeddata', disable);
+		return () => {
+			tracks.removeEventListener('addtrack', disable);
+			tracks.removeEventListener('change', disable);
+			el.removeEventListener('loadedmetadata', disable);
+			el.removeEventListener('loadeddata', disable);
+		};
 	});
 
 	// listen for pip events (svelte doesn't type these)
@@ -313,17 +344,27 @@
 		}
 	}
 
-	// highest level that fits the player area (1080p in fullscreen, 720p in a window)
-	function bestLevelForPlayer(): number {
+	// disable every text track exposed by the video element
+	function disableSubtitles(el: HTMLVideoElement | null) {
+		if (!el) return;
+		for (const track of Array.from(el.textTracks)) {
+			track.mode = 'disabled';
+		}
+	}
+
+	// absolute best level of the stream: highest resolution, then highest bitrate
+	function highestLevelIndex(): number {
 		if (hlsLevels.length === 0) return -1;
-		const last = hlsLevels[hlsLevels.length - 1].index;
-		const el = containerEl ?? videoEl;
-		if (!el) return last;
-		const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
-		const maxHeight = el.clientHeight * dpr;
-		if (maxHeight < 120) return last;
-		const fitting = hlsLevels.filter((l) => l.height === 0 || l.height <= maxHeight + 8);
-		return (fitting.length > 0 ? fitting[fitting.length - 1] : hlsLevels[0]).index;
+		let best = hlsLevels[0];
+		for (const level of hlsLevels) {
+			if (
+				level.height > best.height ||
+				(level.height === best.height && level.bitrate > best.bitrate)
+			) {
+				best = level;
+			}
+		}
+		return best.index;
 	}
 
 	// quality selection - set hls.currentLevel (-1 = auto adaptive)
@@ -335,7 +376,7 @@
 	function toggleHighestQuality() {
 		const next = !prefs.highestQuality;
 		setHighestQuality(next);
-		setQuality(next ? bestLevelForPlayer() : -1);
+		setQuality(next ? highestLevelIndex() : -1);
 	}
 
 	// map available hls levels to quality labels: auto, low, medium, high
@@ -344,18 +385,18 @@
 		if (hlsLevels.length === 0) return opts;
 
 		if (hlsLevels.length === 1) {
-			opts.push({ label: qualityLabel(hlsLevels[0]), level: 0 });
+			opts.push({ label: qualityLabel(hlsLevels[0]), level: hlsLevels[0].index });
 			return opts;
 		}
 
 		const low = 0;
 		const high = hlsLevels.length - 1;
-		opts.push({ label: qualityLabel(hlsLevels[low]), level: low });
+		opts.push({ label: qualityLabel(hlsLevels[low]), level: hlsLevels[low].index });
 		if (hlsLevels.length >= 3) {
 			const mid = Math.floor((hlsLevels.length - 1) / 2);
-			opts.push({ label: qualityLabel(hlsLevels[mid]), level: mid });
+			opts.push({ label: qualityLabel(hlsLevels[mid]), level: hlsLevels[mid].index });
 		}
-		opts.push({ label: qualityLabel(hlsLevels[high]), level: high });
+		opts.push({ label: qualityLabel(hlsLevels[high]), level: hlsLevels[high].index });
 		return opts;
 	}
 

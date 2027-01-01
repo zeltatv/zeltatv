@@ -39,6 +39,8 @@ app.commandLine.appendSwitch('ignore-certificate-errors');
 app.commandLine.appendSwitch('allow-running-insecure-content');
 // suppress non-fatal chromium ssl log spam from broken iptv servers
 app.commandLine.appendSwitch('log-level', '3');
+// allow restoring the last channel to start playing without a fresh user gesture
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 // memory: cap renderer v8 heap to 128mb (default ~2gb)
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=128 --max-semi-space-size=4');
